@@ -60,9 +60,8 @@ target('Sheathe')
         'src',
         '$(projectdir)',
         '$(projectdir)/ClibUtil',
-        '$(projectdir)/ClibUtil/detail',
-        '$(projectdir)/xbyak',
-        '$(projectdir)/simpleini'
+        '$(projectdir)/ClibUtil/include/CLIBUtil/detail',
+        '$(projectdir)/xbyak'
     )
 
     set_pcxxheader('src/pch.h')

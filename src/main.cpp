@@ -1,73 +1,67 @@
-#include "PrismaUI_API.h"
-#include <keyhandler/keyhandler.h>
+#include "pch.h"
+#include "plugin.h"
+#include "anim_sink.h"
+#include "input_sink.h"
+#include "menu_listener.h"
+#include "settings.h"
+#include "sheathe_timer.h"
 
-PRISMA_UI_API::IVPrismaUI1* PrismaUI;
-
-static void SKSEMessageHandler(SKSE::MessagingInterface::Message* message)
+namespace
 {
-    switch (message->type) {
-    case SKSE::MessagingInterface::kDataLoaded:
-        // 1. Initialize PrismaUI API
-        PrismaUI = static_cast<PRISMA_UI_API::IVPrismaUI1*>(PRISMA_UI_API::RequestPluginAPI(PRISMA_UI_API::InterfaceVersion::V1));
+    void setup_log()
+    {
+        auto path = logger::log_directory();
+        if (!path)
+            return;
 
-        // 2. Create view and call "Invoke" method to send JavaScript code to view when DOM is ready.
-        PrismaView view = PrismaUI->CreateView("PrismaUI-Example-UI/index.html", [](PrismaView view) -> void {
-            // View DOM is ready then you can use Invoke here (make sure that your JS methods are available after DOM is ready).
-            logger::info("View DOM is ready {}", view);
+        *path /= "Sheathe.log"sv;
+        auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(
+            path->string(), true);
+        auto log = std::make_shared<spdlog::logger>("global"s,
+            std::move(sink));
+        log->set_level(spdlog::level::info);
+        log->flush_on(spdlog::level::info);
+        spdlog::set_default_logger(std::move(log));
+    }
 
-            PrismaUI->Invoke(view, "updateFocusLabel('No. But press F3 to focus!')");
-        });
+    void on_message(SKSE::MessagingInterface::Message* a_msg)
+    {
+        switch (a_msg->type) {
 
-        // 3. Also you could to register JS listener to handling JS methods calls.
-        PrismaUI->RegisterJSListener(view, "sendDataToSKSE", [](std::string data) -> void {
-            logger::info("Received data from JS: {}", data);
-        });
+        case SKSE::MessagingInterface::kInputLoaded:
+            menu_listener::register_listener();
+            input_sink::register_listener();
+            anim_sink::register_on_player();
+            sheathe_timer::start();
+            break;
 
-        // Next lines is custom KEY DOWN / KEY UP realisation which bases at "src/keyhandler".
-        KeyHandler::RegisterSink();
-        KeyHandler* keyHandler = KeyHandler::GetSingleton();
-        const uint32_t TOGGLE_FOCUS_KEY = 0x3D; // F3 key
-        
-        // Press F3 to focus/unfocus view in-game.
-        KeyHandlerEvent toggleEventHandler = keyHandler->Register(TOGGLE_FOCUS_KEY, KeyEventType::KEY_DOWN, [view]() {
-            auto hasFocus = PrismaUI->HasFocus(view);
-            
-            if (!hasFocus) {
-                // Focus
-                if (PrismaUI->Focus(view)) {
-                    PrismaUI->Invoke(view, "updateFocusLabel('Yeah, it is focused! Press F3 again to unfocus.')");
-                }
-            }
-            else {
-                // Unfocus
-                PrismaUI->Unfocus(view);
-                PrismaUI->Invoke(view, "updateFocusLabel('Nah, it is not focused.')");
-            }
-        });
+        case SKSE::MessagingInterface::kPostLoadGame:
+            anim_sink::register_on_player();
+            anim_sink::reset();
+            sheathe_timer::reset();
+            logger::info("main: state reset after load");
+            break;
 
-        // If you want to unregister the key event handlers:
-        // keyHandler->Unregister(toggleEventHandler);
-        break;
+        default:
+            break;
+        }
     }
 }
 
-extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
+SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-    REL::Module::reset();
+    SKSE::Init(a_skse);
+    setup_log();
 
-    auto g_messaging = reinterpret_cast<SKSE::MessagingInterface*>(a_skse->QueryInterface(SKSE::LoadInterface::kMessaging));
+    logger::info("{} loading", Plugin::NAME);
 
-    if (!g_messaging) {
-        logger::critical("Failed to load messaging interface! This error is fatal, plugin will not load.");
+    settings::load();
+
+    auto* messaging = SKSE::GetMessagingInterface();
+    if (!messaging || !messaging->RegisterListener(on_message)) {
+        logger::error("main.cpp: failed to register messaging listener");
         return false;
     }
-
-    logger::info("{} v{}"sv, Plugin::NAME, Plugin::VERSION.string());
-
-    SKSE::Init(a_skse);
-    SKSE::AllocTrampoline(1 << 10);
-
-    g_messaging->RegisterListener("SKSE", SKSEMessageHandler);
 
     return true;
 }
